@@ -264,7 +264,7 @@ textarea.out{height:120px;font-family:ui-monospace,monospace;font-size:12px}
     <div id="dBody"></div>
     <div class="card">
       <h2>匯出本月報表</h2>
-      <div class="hint" style="margin:0 0 8px">Excel 檔含三個工作表：護理師彙總、類別分帳、明細（依上方選擇的月份）。</div>
+      <div class="hint" style="margin:0 0 8px">Excel 檔含四個工作表：護理師彙總、類別分帳、明細、名詞定義（依上方選擇的月份）。服務金額一律不含車資，車資另欄列出。</div>
       <button class="btn pri" id="xBtn">下載 Excel</button>
     </div>
   </section>
@@ -408,6 +408,29 @@ const BUCKETS=[
   {id:'ltc',name:'專業C碼',c:'var(--c-ltc)'},
   {id:'fare',name:'車資',c:'var(--c-fare)'}];
 
+// 服務項目（不含車資）：6/4 分帳與「總收入」的基礎；車資一律獨立呈現
+const SVC=BUCKETS.filter(k=>k.id!=='fare');
+const svcSum=o=>SVC.reduce((t,k)=>t+((o&&o[k.id])||0),0);
+const DEFS=[
+  ['服務總收入（不含車資）','當月所有訪視的服務收入合計，尚未拆帳。＝健保＋醫師訪視＋掛號費＋自費服務＋耗材＋專業C碼，不含車資。'],
+  ['健保','健保署支付金額＝健保點數 × 0.95（另 5% 由個案以掛號費支付；免部分負擔者以點數全額計；在宅急症緊急訪視費以點數全額計）。'],
+  ['掛號費','個案自付的健保部分負擔（護理訪視點數 5%，無條件進位）。'],
+  ['醫師訪視','醫師訪視費（健保或自費），全額歸居護所。'],
+  ['自費服務','全自費項目、服務未遇處理費、自訂自費項目等個案自付金額。'],
+  ['耗材','自費管路耗材費用，全額歸居護所。'],
+  ['專業C碼','長照專業服務 C 碼收入（給支付價或全自費價）。'],
+  ['護理師分得（不含車資）','平日 08:00–20:00 到達：健保、掛號費、自費、C碼分 6 成；例假日或 20:00–08:00 到達：分 10 成；耗材、醫師訪視 0。'],
+  ['居護所分得','服務總收入 − 護理師分得。'],
+  ['車資','計程車實際來回費用，代收代付，全額給護理師；不列入服務收入，也不參與 6/4 分帳。'],
+  ['護理師實領','護理師分得（不含車資）＋車資，即居護所應付給護理師的總額。'],
+  ['實際分帳比例','護理師分得 ÷ 服務總收入。因耗材、醫師訪視全歸居護所，例假日／夜間全歸護理師，實際比例不會剛好是 6:4。'],
+  ['現場應收（估）','護理師在個案家應當場收取：掛號費＋醫師部分負擔＋自費＋耗材＋C碼部分負擔或全自費價＋車資。'],
+  ['健保總點數','健保申報點數合計（未乘 0.95）。'],
+  ['訪視次數','紀錄筆數，包含所有給付方式。'],
+  ['一般健保人次','給付方式為「一般健保」的筆數；每位護理師每月 100 人次為合理量。'],
+  ['服務量占比／收入占比','個人次數 ÷ 全所次數；個人服務總收入 ÷ 全所服務總收入（皆不含車資）。']];
+const defsCard=()=>`<details class="card"><summary style="cursor:pointer;font-weight:600;color:var(--navy)">名詞定義（報告時怎麼解釋）</summary>
+  <table style="margin-top:8px;white-space:normal"><tbody>${DEFS.map(d=>`<tr><td style="white-space:nowrap;vertical-align:top"><b>${d[0]}</b></td><td style="text-align:left;white-space:normal;color:#444">${d[1]}</td></tr>`).join('')}</tbody></table></details>`;
 const payName=id=>(PAYS.find(p=>p.id===id)||{name:id}).name;
 const slotName=id=>id==='night'?'20–08':'08–20';
 const catName=c=>c?'第'+'一二三四'[c-1]+'類':'C碼';
@@ -590,7 +613,7 @@ function stepper(list,store,el){
   el.onclick=e=>{const id=e.target.dataset.id; if(!id)return; store[id]=Math.max(0,(store[id]||0)+Number(e.target.dataset.d)); renderForm()};
 }
 function liveSum(){const r=calc(F);
-  $('liveSum').innerHTML=`本次合計 <b>${fmt(r.total)}</b>`}
+  $('liveSum').innerHTML=`本次服務費 <b>${fmt(svcSum(r.b))}</b>${r.b.fare?`<br>另車資 ${fmt(r.b.fare)}`:''}`}
 function renderForm(){
   $('fNurse').innerHTML=activeNurses().map(n=>`<option ${n===F.nurse?'selected':''}>${esc(n)}</option>`).join('');
   seg($('fPay'),PAYS,F.pay,v=>{F.pay=v;renderForm()});
@@ -736,7 +759,7 @@ async function submitRecord(force){
   btn.disabled=false; btn.textContent='送出紀錄';
 }
 function showOk(rec){
-  $('okBody').innerHTML=`<b>${esc(rec.caseCode)}</b><br>${rec.date} ${rec.time}｜${esc(payName(rec.pay))}<br>本次合計 <b>${fmt(rec.calc.total)}</b>${ONLINE?'':'<div class="err" style="font-size:13px;margin-top:6px">示範模式：只存在這台裝置</div>'}`;
+  $('okBody').innerHTML=`<b>${esc(rec.caseCode)}</b><br>${rec.date} ${rec.time}｜${esc(payName(rec.pay))}<br>本次服務費 <b>${fmt(svcSum(rec.calc.b))}</b>${rec.calc.b.fare?`　車資 ${fmt(rec.calc.b.fare)}`:''}${ONLINE?'':'<div class="err" style="font-size:13px;margin-top:6px">示範模式：只存在這台裝置</div>'}`;
   $('okModal').classList.remove('hide');
 }
 $('okBtn').onclick=()=>{$('okModal').classList.add('hide'); window.scrollTo(0,0); $('fCase').focus()};
@@ -819,17 +842,19 @@ async function renderMine(){
   if(!me){body.innerHTML=`<div class="card hint">${esc(n)} 這個月份還沒有紀錄</div>`;return}
   const row=(name,a,b,money)=>`<tr><td>${esc(name)}</td><td>${money?fmt(a):a}</td><td>${money?fmt(b):b}</td><td>${pbar(b?a/b:0)}</td></tr>`;
   const tbl=(title,rows,unit)=>rows.length?`<div class="card scroll"><h2>${title}</h2><table><thead><tr><th>項目</th><th>我的${unit||''}</th><th>全所</th><th>貢獻度</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:'';
-  const bRows=BUCKETS.filter(k=>all.b[k.id]).map(k=>row(k.name,me.b[k.id]||0,all.b[k.id],true));
+  const bRows=SVC.filter(k=>all.b[k.id]).map(k=>row(k.name,me.b[k.id]||0,all.b[k.id],true));
+  bRows.push(`<tr style="font-weight:700"><td>服務合計（不含車資）</td><td>${fmt(svcSum(me.b))}</td><td>${fmt(svcSum(all.b))}</td><td>${pbar(svcSum(me.b)/(svcSum(all.b)||1))}</td></tr>`);
   const cnt=(obj,keys,label)=>keys.filter(k=>all[obj][k]).map(k=>row(label(k),me[obj][k]||0,all[obj][k]));
   const nhiMe=nhiCount(me), nhiAll=(me.pay.nhi||0)+(me.pay.home||0)+(me.pay.acute||0);
   body.innerHTML=`<div class="card">${quotaHtml(nhiMe,`健保案件合計 ${nhiAll} 人次（一般健保 ${nhiMe}、居家醫療 ${me.pay.home||0}、在宅急症 ${me.pay.acute||0}）；上限 100 人次依支付標準第五部，計一般健保`)}</div>
     <div class="kpis">
-      <div class="kpi"><div class="l">本月服務總收入</div><div class="v">${fmt(me.total)}</div><div class="s">未扣抽成</div></div>
+      <div class="kpi"><div class="l">本月服務總收入</div><div class="v">${fmt(svcSum(me.b))}</div><div class="s">未扣抽成、不含車資</div></div>
+      <div class="kpi"><div class="l">車資</div><div class="v">${fmt(me.b.fare||0)}</div><div class="s">全額給護理師，另計</div></div>
       <div class="kpi"><div class="l">訪視次數</div><div class="v">${me.visits}</div><div class="s">全所 ${all.visits} 次</div></div>
-      <div class="kpi"><div class="l">收入貢獻度</div><div class="v">${pct(me.total/all.total)}</div><div class="s">占全所收入</div></div>
+      <div class="kpi"><div class="l">收入貢獻度</div><div class="v">${pct(svcSum(me.b)/(svcSum(all.b)||1))}</div><div class="s">占全所服務總收入</div></div>
       <div class="kpi"><div class="l">服務量貢獻度</div><div class="v">${pct(me.visits/all.visits)}</div><div class="s">占全所訪視次數</div></div>
       <div class="kpi"><div class="l">緊急訪視</div><div class="v">${me.emerg}</div><div class="s">全所 ${all.emerg} 次</div></div></div>
-    <div class="card"><h2>我的收入組成</h2>${stackBar(Object.assign({nhi:0,doc:0,reg:0,self:0,supply:0,ltc:0,fare:0},me.b))}</div>
+    <div class="card"><h2>我的服務收入組成 <small>不含車資</small></h2>${stackBar(Object.assign({nhi:0,doc:0,reg:0,self:0,supply:0,ltc:0,fare:0},me.b))}</div>
     <div class="grid2">
       ${tbl('各類收入與貢獻度',bRows,'金額')}
       ${tbl('給付方式（次數）',cnt('pay',PAYS.map(p=>p.id),payName))}
@@ -839,19 +864,20 @@ async function renderMine(){
       <div class="stackcol">${tbl('特殊照護群組（次數）',cnt('groups',GROUPS,k=>k))}</div>
       <div class="stackcol">${tbl('自費耗材（數量）',cnt('supplies',SUPPLIES.map(s=>s.id),k=>SUPPLIES.find(s=>s.id===k).name))}${tbl('專業C碼（次數）',cnt('ltc',LTC.map(l=>l.code),k=>{const l=LTC.find(x=>x.code===k);return l.code===l.name?l.name:l.code+' '+l.name}))}${tbl('全自費項目（次數）',cnt('selfItems',SELFPAY.map(s=>s.id),k=>SELFPAY.find(s=>s.id===k).name))}</div>
     </div>
-    <div class="card" id="mList"><h2>我的每筆紀錄 <small>讀取中…</small></h2></div>`;
+    <div class="card" id="mList"><h2>我的每筆紀錄 <small>讀取中…</small></h2></div>
+    <div class="hint" style="margin:0 4px 12px">服務總收入＝健保＋醫師訪視＋掛號費＋自費＋耗材＋C碼，尚未扣抽成，不含車資；車資全額給護理師，另外列出。</div>`;
   try{
     const rows=(await Store.mine(m,n)).sort((a,b)=>(b.date+(b.time||'')).localeCompare(a.date+(a.time||'')));
     let lastDate='', html='';
     rows.forEach(r=>{const c=r.calc;
       if(r.date!==lastDate){lastDate=r.date;
-        const dayTot=rows.filter(x=>x.date===r.date).reduce((s,x)=>s+x.calc.total,0);
+        const dayTot=rows.filter(x=>x.date===r.date).reduce((s,x)=>s+svcSum(x.calc.b),0);
         html+=`<div class="day"><b>${r.date}</b><span>${rows.filter(x=>x.date===r.date).length} 筆・${fmt(dayTot)}</span></div>`;}
       html+=`<div class="rec"><div class="top"><div><b>${esc(r.caseCode)}</b>
         <div class="meta">${esc(r.time||'')}${r.leave?'–'+esc(r.leave):''}｜${payName(r.pay)}｜${catOf(r)}${c.acute?` ${esc(c.acute.dz)} 第${c.acute.day}天`:''}${c.nhiPts?`｜${c.nhiPts.toLocaleString()} 點`:''}</div></div>
-        <div style="text-align:right"><b>${fmt(c.total)}</b></div></div>
+        <div style="text-align:right"><b>${fmt(svcSum(c.b))}</b>${c.b.fare?`<div class="meta">＋車資 ${fmt(c.b.fare)}</div>`:''}</div></div>
         <div>${recTags(r).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div></div>`});
-    $('mList').innerHTML=`<h2>我的每筆紀錄 <small>共 ${rows.length} 筆，合計 ${fmt(rows.reduce((s,x)=>s+x.calc.total,0))}</small></h2>
+    $('mList').innerHTML=`<h2>我的每筆紀錄 <small>共 ${rows.length} 筆，服務合計 ${fmt(rows.reduce((s,x)=>s+svcSum(x.calc.b),0))}，車資 ${fmt(rows.reduce((s,x)=>s+(x.calc.b.fare||0),0))}</small></h2>
       <div class="hint" style="margin:0 0 6px">為保護個案隱私，姓名只顯示部分。發現輸入錯誤請通知管理者修正。</div>${html||'<div class="hint">沒有紀錄</div>'}`;
   }catch(err){$('mList').innerHTML=`<h2>我的每筆紀錄</h2><div class="err">${esc(err.message)}</div>`}
 }
@@ -889,7 +915,7 @@ async function renderRecords(){
         ...Object.entries(r.ltc).filter(([,v])=>v).map(([k])=>k),...r.custom.map(x=>x.name)];
       return `<div class="rec"><div class="top"><div><b>${esc(r.caseCode)}</b>・${esc(r.nurse)}
         <div class="meta">${r.date} ${r.time||''}｜${payName(r.pay)}｜${TIERS[c.tier]||slotName(r.slot)}｜${catOf(r)}${r.pay==='acute'?` ${esc(c.acute?.dz||'')} 第${c.acute?.day||''}天`:''}</div></div>
-        <div style="text-align:right"><b>${fmt(c.total)}</b><div class="meta">護 ${fmt(c.nurseTotal)}／所 ${fmt(c.agencyTotal)}</div></div></div>
+        <div style="text-align:right"><b>${fmt(svcSum(c.b))}</b>${c.b.fare?`<div class="meta">＋車資 ${fmt(c.b.fare)}</div>`:''}<div class="meta">護 ${fmt(svcSum(c.nurse))}／所 ${fmt(svcSum(c.b)-svcSum(c.nurse))}</div></div></div>
         <div>${tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}${r.emerg?'<span class="tag">緊急訪視</span>':''}${c.place==='inst'?'<span class="tag">機構</span>':''}${r.exempt?'<span class="tag">免部分負擔</span>':''}${c.b.doc?`<span class="tag">醫師訪視 ${fmt(c.b.doc)}</span>`:''}${c.b.reg?`<span class="tag">掛號 ${fmt(c.b.reg)}</span>`:''}${c.b.fare?`<span class="tag">車資 ${fmt(c.b.fare)}</span>`:''}</div>
         <button class="btn sec sm" data-del="${r.id}" style="margin-top:6px">刪除</button></div>`}).join('');
   }catch(err){ if(!adminFail(err,'records')) $('rList').innerHTML=`<div class="err">${esc(err.message)}</div>`}
@@ -915,47 +941,59 @@ function agg(rows){
   }
   return A;
 }
-function stackBar(b){const t=sum(b)||1;
-  return `<div class="stack">${BUCKETS.map(k=>`<div style="width:${b[k.id]/t*100}%;background:${k.c}"></div>`).join('')}</div>
-  <div class="legend">${BUCKETS.map(k=>`<span><i class="dot" style="background:${k.c}"></i>${k.name} ${fmt(b[k.id])}</span>`).join('')}</div>`}
+function stackBar(b){const t=svcSum(b)||1;
+  return `<div class="stack">${SVC.map(k=>`<div style="width:${(b[k.id]||0)/t*100}%;background:${k.c}"></div>`).join('')}</div>
+  <div class="legend">${SVC.map(k=>`<span><i class="dot" style="background:${k.c}"></i>${k.name} ${fmt(b[k.id]||0)}</span>`).join('')}</div>`}
 async function renderDash(){
   seg($('dView'),VIEWS,dView,v=>{dView=v;renderDash()});
   const body=$('dBody'); body.innerHTML='<div class="card">讀取中…</div>';
   let rows; try{rows=await Store.list($('dMonth').value)}catch(err){ if(!adminFail(err,'dash')) body.innerHTML=`<div class="card err">${esc(err.message)}</div>`;return}
   if(!rows.length){body.innerHTML='<div class="card hint">這個月份還沒有紀錄</div>';return}
   const A=agg(rows);
+  const SV=svcSum(A.b), NS=svcSum(A.nurse), AS=SV-NS, FARE=A.b.fare;
   if(dView==='agency'){
+    const k=(l,v,s)=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
     body.innerHTML=`<div class="kpis">
-      <div class="kpi"><div class="l">總收入</div><div class="v">${fmt(sum(A.b))}</div></div>
-      <div class="kpi"><div class="l">居護所分得</div><div class="v">${fmt(sum(A.agency))}</div></div>
-      <div class="kpi"><div class="l">護理師合計</div><div class="v">${fmt(sum(A.nurse))}</div></div>
-      <div class="kpi"><div class="l">訪視次數</div><div class="v">${A.visits}</div></div>
-      <div class="kpi"><div class="l">健保總點數</div><div class="v">${A.pts.toLocaleString()}</div></div></div>
+      ${k('服務總收入',fmt(SV),'所有服務收入合計，未拆帳；不含車資')}
+      ${k('居護所分得',fmt(AS),'服務總收入 − 護理師分得')}
+      ${k('護理師分得',fmt(NS),'依分帳規則分給護理師；不含車資')}
+      ${k('車資（全給護理師）',fmt(FARE),'代收代付，不列入收入、不分帳')}
+      ${k('護理師實領合計',fmt(NS+FARE),'護理師分得＋車資')}
+      ${k('實際分帳比例',`${pct(SV?NS/SV:0)} : ${pct(SV?AS/SV:0)}`,'護理師 : 居護所（以服務總收入計）')}
+      ${k('訪視次數',A.visits,'所有給付方式筆數')}
+      ${k('健保總點數',A.pts.toLocaleString(),'申報點數合計（未乘 0.95）')}
+      ${k('現場應收（估）',fmt(A.onsite),'在個案家當場應收，含車資')}</div>
     <div class="grid2">
-      <div class="card"><h2>收入組成</h2>${stackBar(A.b)}
-        <div class="hint">現場應收估 ${fmt(A.onsite)}（掛號費＋醫師部分負擔＋自費＋耗材＋C碼部分負擔／全自費＋車資）</div></div>
+      <div class="card"><h2>服務收入組成 <small>不含車資</small></h2>${stackBar(A.b)}</div>
       <div class="card scroll"><h2>各類別分帳</h2><table><thead><tr><th>類別</th><th>總額</th><th>護理師</th><th>居護所</th></tr></thead><tbody>
-        ${BUCKETS.map(k=>`<tr><td><i class="dot" style="background:${k.c}"></i>${k.name}</td><td>${fmt(A.b[k.id])}</td><td>${fmt(A.nurse[k.id])}</td><td>${fmt(A.agency[k.id])}</td></tr>`).join('')}
-        </tbody><tfoot><tr><td>合計</td><td>${fmt(sum(A.b))}</td><td>${fmt(sum(A.nurse))}</td><td>${fmt(sum(A.agency))}</td></tr></tfoot></table></div>
-    </div>`;
+        ${SVC.map(x=>`<tr><td><i class="dot" style="background:${x.c}"></i>${x.name}</td><td>${fmt(A.b[x.id])}</td><td>${fmt(A.nurse[x.id])}</td><td>${fmt(A.b[x.id]-A.nurse[x.id])}</td></tr>`).join('')}
+        </tbody><tfoot><tr><td>服務合計（不含車資）</td><td>${fmt(SV)}</td><td>${fmt(NS)}</td><td>${fmt(AS)}</td></tr>
+        <tr style="font-weight:400;font-style:italic;color:#7a6bb5"><td>車資（獨立，不參與分帳）</td><td>${fmt(FARE)}</td><td>${fmt(FARE)}</td><td>$0</td></tr></tfoot></table>
+        <div class="hint">服務合計是 6/4 分帳的基礎；車資全額給護理師，獨立列出。</div></div>
+    </div>`+defsCard();
   }
   if(dView==='nurse'){
-    const names=Object.keys(A.byNurse).sort((a,b)=>sum(A.byNurse[b].nurse)-sum(A.byNurse[a].nurse));
-    const max=Math.max(...names.map(n=>sum(A.byNurse[n].nurse)),1);
-    const allTot=sum(A.b)||1, allV=A.visits||1;
-    const contrib=`<div class="card scroll"><h2>護理師貢獻度 <small>整體收入（未扣抽成）</small></h2><table><thead><tr><th>護理師</th><th>次數</th><th>服務量占比</th><th>總收入</th><th>收入占比</th></tr></thead><tbody>
-      ${names.slice().sort((a,b)=>sum(A.byNurse[b].b)-sum(A.byNurse[a].b)).map(n=>{const N=A.byNurse[n],g=sum(N.b);
+    const pay=N=>svcSum(N.nurse)+N.b.fare;   // 實領＝分得（不含車資）＋車資
+    const names=Object.keys(A.byNurse).sort((a,b)=>pay(A.byNurse[b])-pay(A.byNurse[a]));
+    const max=Math.max(...names.map(n=>pay(A.byNurse[n])),1);
+    const allTot=SV||1, allV=A.visits||1;
+    const contrib=`<div class="card scroll"><h2>護理師貢獻度 <small>服務總收入：未扣抽成、不含車資</small></h2><table><thead><tr><th>護理師</th><th>次數</th><th>服務量占比</th><th>服務總收入</th><th>收入占比</th></tr></thead><tbody>
+      ${names.slice().sort((a,b)=>svcSum(A.byNurse[b].b)-svcSum(A.byNurse[a].b)).map(n=>{const N=A.byNurse[n],g=svcSum(N.b);
         return `<tr><td>${esc(n)}</td><td>${N.visits}</td><td>${pbar(N.visits/allV)}</td><td>${fmt(g)}</td><td>${pbar(g/allTot)}</td></tr>`}).join('')}
-      </tbody><tfoot><tr><td>合計</td><td>${A.visits}</td><td>100%</td><td>${fmt(sum(A.b))}</td><td>100%</td></tr></tfoot></table></div>`;
+      </tbody><tfoot><tr><td>合計</td><td>${A.visits}</td><td>100%</td><td>${fmt(SV)}</td><td>100%</td></tr></tfoot></table>
+      <div class="hint">服務量占比＝個人次數 ÷ 全所次數；收入占比＝個人服務總收入 ÷ 全所服務總收入。</div></div>`;
     const nhiBy={},hBy={};
     rows.forEach(r=>{ if(r.pay==='nhi') nhiBy[r.nurse]=(nhiBy[r.nurse]||0)+1; if(['nhi','home','acute'].includes(r.pay)) hBy[r.nurse]=(hBy[r.nurse]||0)+1; });
     const quota=`<div class="card"><h2>一般健保人次 <small>每位護理師每月上限 ${CONFIG.NHI_LIMIT} 人次</small></h2>
       ${names.slice().sort((a,b)=>(nhiBy[b]||0)-(nhiBy[a]||0)).map(n=>`<div style="margin-top:8px"><div style="font-size:13px;margin-bottom:2px"><b>${esc(n)}</b>　<span class="pr">健保合計 ${hBy[n]||0} 人次</span></div>${quotaHtml(nhiBy[n]||0)}</div>`).join('')}</div>`;
-    body.innerHTML=quota+contrib+`<div class="grid2"><div class="card"><h2>護理師本月應領</h2>
-      ${names.map(n=>{const v=sum(A.byNurse[n].nurse);return `<div class="hbar"><span class="n">${esc(n)}</span><span class="t"><i style="width:${v/max*100}%"></i></span><span class="v">${fmt(v)}</span></div>`}).join('')}</div>
-    <div class="card scroll"><h2>明細（護理師分得）</h2><table><thead><tr><th>護理師</th><th>次數</th>${BUCKETS.filter(k=>k.id!=='supply'&&k.id!=='doc').map(k=>`<th>${k.name}</th>`).join('')}<th>應領</th><th>居護所</th></tr></thead><tbody>
-      ${names.map(n=>{const N=A.byNurse[n];return `<tr><td>${esc(n)}</td><td>${N.visits}</td>${BUCKETS.filter(k=>k.id!=='supply'&&k.id!=='doc').map(k=>`<td>${fmt(N.nurse[k.id])}</td>`).join('')}<td><b>${fmt(sum(N.nurse))}</b></td><td>${fmt(sum(N.agency))}</td></tr>`}).join('')}
-      </tbody><tfoot><tr><td>合計</td><td>${A.visits}</td>${BUCKETS.filter(k=>k.id!=='supply'&&k.id!=='doc').map(k=>`<td>${fmt(A.nurse[k.id])}</td>`).join('')}<td>${fmt(sum(A.nurse))}</td><td>${fmt(sum(A.agency))}</td></tr></tfoot></table></div></div>`;
+    const SH=SVC.filter(k=>k.id!=='supply'&&k.id!=='doc');
+    const row=(lbl,v,N,strong)=>`<tr><td>${lbl}</td><td>${v}</td>${SH.map(k=>`<td>${fmt(N.nurse[k.id])}</td>`).join('')}<td>${strong?'<b>':''}${fmt(svcSum(N.nurse))}${strong?'</b>':''}</td><td>${fmt(N.b.fare)}</td><td><b>${fmt(svcSum(N.nurse)+N.b.fare)}</b></td><td>${fmt(svcSum(N.b)-svcSum(N.nurse))}</td></tr>`;
+    body.innerHTML=quota+contrib+`<div class="grid2"><div class="card"><h2>護理師本月實領 <small>分得＋車資</small></h2>
+      ${names.map(n=>{const v=pay(A.byNurse[n]);return `<div class="hbar"><span class="n">${esc(n)}</span><span class="t"><i style="width:${v/max*100}%"></i></span><span class="v">${fmt(v)}</span></div>`}).join('')}</div>
+    <div class="card scroll"><h2>明細（護理師分到的金額）</h2><table><thead><tr><th>護理師</th><th>次數</th>${SH.map(k=>`<th>${k.name}</th>`).join('')}<th>分得<br>(不含車資)</th><th>車資</th><th>實領<br>(含車資)</th><th>居護所分得</th></tr></thead><tbody>
+      ${names.map(n=>row(esc(n),A.byNurse[n].visits,A.byNurse[n],true)).join('')}
+      </tbody><tfoot>${row('合計',A.visits,A,false)}</tfoot></table>
+      <div class="hint">各類欄位為護理師分到的金額；分得＝各類合計（不含車資）；實領＝分得＋車資，即居護所應付給護理師的總額。</div></div></div>`+defsCard();
   }
   if(dView==='items'){
     const cats=[0,0,0,0,0],grp={},sup={},ltc={},pay={},tier={},sp={};
@@ -1004,28 +1042,44 @@ $('xBtn').onclick=async()=>{
     if(!rows.length){toast('這個月份沒有紀錄');return}
     rows.sort((a,b)=>(a.date+(a.time||'')).localeCompare(b.date+(b.time||'')));
     const items=r=>recTags(r).filter(t=>!/^(掛號|車資) /.test(t)).join('、');
-    // 1. 明細
-    const head=['日期','到達','離開','護理師','個案姓名','給付方式','地點','時段別','緊急訪視','類別','服務項目','健保點數','健保金額','掛號費','醫師訪視','自費服務','耗材','專業C碼','C碼部分負擔','車資','總額','護理師分得','居護所分得','現場應收','備註'];
-    const det=[head,...rows.map(r=>{const c=r.calc;return [r.date,r.time||'',r.leave||'',r.nurse,r.caseCode,payName(r.pay),c.place==='inst'?'機構':'在宅',TIERS[c.tier]||slotName(r.slot),r.emerg?'是':'',
-      catOf(r)+(c.acute?` ${c.acute.dz} 第${c.acute.day}天`:''),items(r),c.nhiPts,c.b.nhi,c.b.reg||0,c.b.doc||0,c.b.self,c.b.supply,c.b.ltc,c.ltcCopay||0,c.b.fare,c.total,c.nurseTotal,c.agencyTotal,c.onsite,r.note||'']})];
-    const T=k=>rows.reduce((s,r)=>s+((r.calc.b||{})[k]||0),0), TT=k=>rows.reduce((s,r)=>s+(r.calc[k]||0),0);
-    det.push(['合計','','','','','','','','','','',TT('nhiPts'),T('nhi'),T('reg'),T('doc'),T('self'),T('supply'),T('ltc'),TT('ltcCopay'),T('fare'),TT('total'),TT('nurseTotal'),TT('agencyTotal'),TT('onsite'),'']);
-    const wsD=sheetOf(det,[11,6,6,8,10,9,5,10,6,16,36,8,9,7,8,9,7,8,9,7,9,10,10,9,20],[11,12,13,14,15,16,17,18,19,20,21,22,23]);
+    // 1. 明細（服務金額與車資分開）
+    const head=['日期','到達','離開','護理師','個案姓名','給付方式','地點','時段別','緊急訪視','類別','服務項目','健保點數',
+      ...SVC.map(k=>k.name),'服務總額(不含車資)','車資','護理師分得(不含車資)','居護所分得','護理師實領(含車資)','C碼部分負擔','現場應收(估)','備註'];
+    const det=[head,...rows.map(r=>{const c=r.calc,sv=svcSum(c.b),ns=svcSum(c.nurse);
+      return [r.date,r.time||'',r.leave||'',r.nurse,r.caseCode,payName(r.pay),c.place==='inst'?'機構':'在宅',TIERS[c.tier]||slotName(r.slot),r.emerg?'是':'',
+      catOf(r)+(c.acute?` ${c.acute.dz} 第${c.acute.day}天`:''),items(r),c.nhiPts,...SVC.map(k=>c.b[k.id]||0),sv,c.b.fare||0,ns,sv-ns,ns+(c.b.fare||0),c.ltcCopay||0,c.onsite,r.note||'']})];
+    const S_=f=>rows.reduce((t,r)=>t+f(r.calc),0);
+    det.push(['合計','','','','','','','','','','',S_(c=>c.nhiPts||0),...SVC.map(k=>S_(c=>c.b[k.id]||0)),S_(c=>svcSum(c.b)),S_(c=>c.b.fare||0),
+      S_(c=>svcSum(c.nurse)),S_(c=>svcSum(c.b)-svcSum(c.nurse)),S_(c=>svcSum(c.nurse)+(c.b.fare||0)),S_(c=>c.ltcCopay||0),S_(c=>c.onsite||0),'']);
+    const moneyD=[]; for(let i=11;i<head.length-1;i++) moneyD.push(i);
+    const wsD=sheetOf(det,[11,6,6,8,10,9,5,10,6,16,36,8,...SVC.map(()=>9),12,8,12,10,12,9,10,20],moneyD);
     // 2. 護理師彙總
-    const A=agg(rows), allTot=sum(A.b)||1, allV=A.visits||1, names=Object.keys(A.byNurse).sort();
+    const A=agg(rows), SVt=svcSum(A.b)||1, allV=A.visits||1, names=Object.keys(A.byNurse).sort();
     const nhiN=n=>rows.filter(r=>r.nurse===n&&r.pay==='nhi').length;
     const hN=n=>rows.filter(r=>r.nurse===n&&['nhi','home','acute'].includes(r.pay)).length;
-    const sh=[['護理師','訪視次數(全部給付)','健保人次(一般健保+居家醫療+在宅急症)','一般健保人次','一般健保剩餘(上限'+CONFIG.NHI_LIMIT+')','服務量占比','總收入(未扣抽成)','收入占比',...BUCKETS.map(k=>k.name),'護理師應領','居護所分得']];
-    names.forEach(n=>{const N=A.byNurse[n],g=sum(N.b);sh.push([n,N.visits,hN(n),nhiN(n),CONFIG.NHI_LIMIT-nhiN(n),N.visits/allV,g,g/allTot,...BUCKETS.map(k=>N.b[k.id]),sum(N.nurse),sum(N.agency)])});
-    sh.push(['合計',A.visits,rows.filter(r=>['nhi','home','acute'].includes(r.pay)).length,rows.filter(r=>r.pay==='nhi').length,'',1,sum(A.b),1,...BUCKETS.map(k=>A.b[k.id]),sum(A.nurse),sum(A.agency)]);
-    const wsN=sheetOf(sh,[10,10,14,10,14,9,14,8,...BUCKETS.map(()=>9),10,10],[6,...BUCKETS.map((_,i)=>8+i),8+BUCKETS.length,9+BUCKETS.length],[5,7]);
-    // 3. 類別分帳
-    const bk=[['類別','總額','護理師','居護所'],...BUCKETS.map(k=>[k.name,A.b[k.id],A.nurse[k.id],A.agency[k.id]]),['合計',sum(A.b),sum(A.nurse),sum(A.agency)]];
-    const wsB=sheetOf(bk,[12,12,12,12],[1,2,3]);
+    const sh=[['護理師','訪視次數(全部給付)','健保人次(一般健保+居家醫療+在宅急症)','一般健保人次','一般健保剩餘(上限'+CONFIG.NHI_LIMIT+')','服務量占比',
+      '服務總收入(不含車資)','收入占比',...SVC.map(k=>k.name),'護理師分得(不含車資)','居護所分得','護理師實際分帳比例','車資(全給護理師)','護理師實領(分得+車資)']];
+    const line=(n,N,v,h,nh,rem,share)=>{const sv=svcSum(N.b),ns=svcSum(N.nurse);
+      return [n,v,h,nh,rem,share,sv,sv/SVt,...SVC.map(k=>N.b[k.id]),ns,sv-ns,sv?ns/sv:0,N.b.fare,ns+N.b.fare]};
+    names.forEach(n=>{const N=A.byNurse[n];sh.push(line(n,N,N.visits,hN(n),nhiN(n),CONFIG.NHI_LIMIT-nhiN(n),N.visits/allV))});
+    sh.push(line('合計',A,A.visits,rows.filter(r=>['nhi','home','acute'].includes(r.pay)).length,rows.filter(r=>r.pay==='nhi').length,'',1));
+    const nS=SVC.length;
+    const wsN=sheetOf(sh,[10,10,14,10,14,9,14,8,...SVC.map(()=>9),12,10,10,12,14],
+      [6,...SVC.map((_,i)=>8+i),8+nS,9+nS,11+nS,12+nS],[5,7,10+nS]);
+    // 3. 類別分帳（服務合計後，車資獨立一列）
+    const NS=svcSum(A.nurse), SVv=svcSum(A.b);
+    const bk=[['類別','總額','護理師','居護所'],...SVC.map(k=>[k.name,A.b[k.id],A.nurse[k.id],A.b[k.id]-A.nurse[k.id]]),
+      ['服務合計(不含車資)',SVv,NS,SVv-NS],['實際分帳比例','',SVv?NS/SVv:0,SVv?(SVv-NS)/SVv:0],[],
+      ['車資(獨立，不參與分帳)',A.b.fare,A.b.fare,0],['護理師實領(分得+車資)','',NS+A.b.fare,'']];
+    const wsB=sheetOf(bk,[24,12,12,12],[1,2,3]);
+    ['C'+(SVC.length+3),'D'+(SVC.length+3)].forEach(a=>{if(wsB[a])wsB[a].z='0.0%'});
+    // 4. 名詞定義
+    const wsF=XLSX.utils.aoa_to_sheet([['名詞','定義（報告時的解釋）'],...DEFS]); wsF['!cols']=[{wch:22},{wch:90}];
     const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,wsN,'護理師彙總');
     XLSX.utils.book_append_sheet(wb,wsB,'類別分帳');
     XLSX.utils.book_append_sheet(wb,wsD,'明細');
+    XLSX.utils.book_append_sheet(wb,wsF,'名詞定義');
     XLSX.writeFile(wb,`愛馨訪視報表_${m}.xlsx`);
     toast('已下載 Excel');
   }catch(err){ if(!adminFail(err,'dash')) toast('匯出失敗：'+err.message) }
