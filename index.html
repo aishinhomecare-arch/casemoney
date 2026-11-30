@@ -1015,23 +1015,42 @@ function delta(cur,prev,isPct){
   const d=(cur-prev)/prev, up=d>=0;
   return `<span style="color:${up?'#2e8b57':'#b42318'};font-weight:600">${up?'▲':'▼'} ${Math.abs(Math.round(d*1000)/10)}%</span>`;
 }
+let BOSS_PACE=1;   // 進行中月份的時間進度（已過天數 ÷ 當月天數），用來判斷目標進度是否落後
 function goalBar(cur,prev){
   if(!prev) return '<div class="pr">上月無資料，尚無目標</div>';
-  const goal=Math.ceil(prev*(1+CONFIG.GROWTH_TARGET)), r=cur/goal, cls=r>=1?'ok':r>=0.8?'warn':'over';
-  return `<div class="quota ${cls}" style="padding:6px 8px;margin-top:6px"><div style="display:flex;justify-content:space-between;font-size:12px"><span>目標 ${goal.toLocaleString()}（上月＋${Math.round(CONFIG.GROWTH_TARGET*100)}%）</span><b>${Math.round(r*100)}%</b></div><div class="qt"><i style="width:${Math.min(100,r*100)}%"></i></div></div>`;
+  const goal=Math.ceil(prev*(1+CONFIG.GROWTH_TARGET)), r=cur/goal, need=BOSS_PACE;
+  const cls=r>=need?'ok':r>=need*0.8?'warn':'over';
+  return `<div class="quota ${cls}" style="padding:6px 8px;margin-top:6px"><div style="display:flex;justify-content:space-between;font-size:12px"><span>月目標 ${goal.toLocaleString()}（上月全月＋${Math.round(CONFIG.GROWTH_TARGET*100)}%）</span><b>${Math.round(r*100)}%</b></div>
+    <div class="qt" style="position:relative"><i style="width:${Math.min(100,r*100)}%"></i>${need<1?`<span style="position:absolute;left:${need*100}%;top:-2px;bottom:-2px;width:2px;background:#1f3a68"></span>`:''}</div>
+    ${need<1?`<div class="pr">時間已過 ${Math.round(need*100)}%（深藍線）；進度條超過深藍線＝進度超前</div>`:''}</div>`;
 }
 async function renderBoss(body){
   const m=$('dMonth').value, pm=prevMonth(m);
   let all; try{all=await Store.list('')}catch(err){ if(!adminFail(err,'dash')) body.innerHTML=`<div class="card err">${esc(err.message)}</div>`;return}
   const byM=k=>all.filter(r=>r.date.startsWith(k));
-  const C=monthStats(byM(m)), P=monthStats(byM(pm));
-  if(!C.visits&&!P.visits){body.innerHTML='<div class="card hint">這個月份和上個月都還沒有紀錄</div>';return}
+  const C=monthStats(byM(m)), PF=monthStats(byM(pm));
+  if(!C.visits&&!PF.visits){body.innerHTML='<div class="card hint">這個月份和上個月都還沒有紀錄</div>';return}
+  // 本月尚無紀錄（例如月初）：不顯示一整排 ▼100%，改提示並可一鍵切到上個月
+  if(!C.visits){
+    body.innerHTML=`<div class="card" style="background:#fff8ec;border-color:#f0d9a8"><h2 style="color:#9a5b00">${m.replace('-',' 年 ')} 月還沒有紀錄</h2>
+      <div class="hint" style="margin-top:0">本月剛開始或尚未輸入資料，所以先不計算成長率。</div>
+      <button class="btn pri" id="bossPrev" style="margin-top:10px">看 ${pm.replace('-',' 年 ')} 月完整經營概況</button></div>`;
+    $('bossPrev').onclick=()=>{$('dMonth').value=pm; renderDash()};
+    return;
+  }
+  // 進行中的月份：與「上月同期」（上月 1 日～同一天）比較才公平；過去的月份則與上月全月比較
+  const now=today(), inProgress=m===now.slice(0,7), dayN=Number(now.slice(8,10));
+  const daysIn=new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate();
+  const P=inProgress?monthStats(byM(pm).filter(r=>Number(r.date.slice(8,10))<=dayN)):PF;
+  const cmpLabel=inProgress?`上月同期（${pm.slice(5)}/01–${pm.slice(5)}/${pad(dayN)}）`:'上月';
   // 新個案：本月出現、且在本月以前從未出現；未續訪：上月有、本月沒有
   const before=new Set(all.filter(r=>r.date<m+'-01').map(r=>r.caseCode.trim()));
-  const newC=[...C.cases].filter(x=>!before.has(x)), lost=[...P.cases].filter(x=>!C.cases.has(x));
+  const newC=[...C.cases].filter(x=>!before.has(x)), lost=[...PF.cases].filter(x=>!C.cases.has(x));
   const avg=s=>s.visits?s.svc/s.visits:0;
-  const card=(l,cur,prev,f,s,goal)=>`<div class="kpi"><div class="l">${l}</div><div class="v">${f(cur)}</div>
-    <div class="s">上月 ${f(prev)}　${delta(cur,prev)}</div>${goal?goalBar(cur,prev):''}<div class="s" style="margin-top:4px">${s}</div></div>`;
+  BOSS_PACE=inProgress?dayN/daysIn:1;
+  const card=(l,cur,prev,f,s,goal,prevFull)=>`<div class="kpi"><div class="l">${l}</div><div class="v">${f(cur)}</div>
+    <div class="s">${inProgress?'上月同期':'上月'} ${f(prev)}　${delta(cur,prev)}${inProgress&&prevFull!=null?`<br>上月全月 ${f(prevFull)}`:''}</div>
+    ${goal?goalBar(cur,prevFull!=null?prevFull:prev):''}<div class="s" style="margin-top:4px">${s}</div></div>`;
   const N=x=>Number(x).toLocaleString(), $$=x=>fmt(x);
   const cap=C.nurses.size*CONFIG.NHI_LIMIT;
   // 近 6 個月趨勢
@@ -1049,31 +1068,32 @@ async function renderBoss(body){
     </div><div class="legend" style="margin-top:8px">${PAYS.map(p=>`<span><i class="dot" style="background:${payColor[p.id]}"></i>${p.name}</span>`).join('')}</div></div>`;
   const payRows=PAYS.map(p=>{const a=C.byPay[p.id],b=P.byPay[p.id];
     return `<tr><td><i class="dot" style="background:${payColor[p.id]}"></i>${p.name}</td><td>${a.cases.size}</td><td>${b.cases.size}</td><td>${delta(a.cases.size,b.cases.size)}</td><td>${a.visits}</td><td>${delta(a.visits,b.visits)}</td><td>${fmt(a.svc)}</td><td>${delta(a.svc,b.svc)}</td></tr>`}).join('');
-  body.innerHTML=`<div class="card" style="background:#f6f8fc"><b>${m.replace('-',' 年 ')} 月 經營概況</b>　<span class="pr">與 ${pm.replace('-',' 年 ')} 月比較；目標＝上月實績 ×（1＋${Math.round(CONFIG.GROWTH_TARGET*100)}%）</span></div>
+  body.innerHTML=`<div class="card" style="background:#f6f8fc"><b>${m.replace('-',' 年 ')} 月 經營概況${inProgress?`（進行中：${m.slice(5)}/01–${m.slice(5)}/${pad(dayN)}）`:''}</b>
+    <div class="pr" style="margin-top:4px">${inProgress?`月份還沒結束，成長率與「${cmpLabel}」比較，才不會因為天數不同而失真；月目標＝上月全月 ×（1＋${Math.round(CONFIG.GROWTH_TARGET*100)}%）。`:`與 ${pm.replace('-',' 年 ')} 月全月比較；目標＝上月全月 ×（1＋${Math.round(CONFIG.GROWTH_TARGET*100)}%）。`}</div></div>
     <div class="kpis kpis3">
-      ${card('服務總收入',C.svc,P.svc,$$,'不含車資、未拆帳',true)}
-      ${card('個案數',C.cases.size,P.cases.size,N,'本月服務過的不重複個案',true)}
-      ${card('訪視次數',C.visits,P.visits,N,'所有給付方式筆數',true)}
-      ${card('新個案',newC.length,0,N,'本月第一次出現在系統的個案',false).replace(/上月 [^　]*　<span[^>]*>[^<]*<\/span>/,'')}
+      ${card('服務總收入',C.svc,P.svc,$$,'不含車資、未拆帳',true,PF.svc)}
+      ${card('個案數',C.cases.size,P.cases.size,N,'本月服務過的不重複個案',true,PF.cases.size)}
+      ${card('訪視次數',C.visits,P.visits,N,'所有給付方式筆數',true,PF.visits)}
+      <div class="kpi"><div class="l">新個案</div><div class="v">${newC.length}</div><div class="s" style="margin-top:4px">本月第一次出現在系統的個案</div></div>
       ${card('居護所分得',C.as,P.as,$$,'服務總收入 − 護理師分得',false)}
       ${card('平均每次服務收入',avg(C),avg(P),$$,'服務總收入 ÷ 訪視次數',false)}
     </div>
     <div class="grid2">
-      <div class="card scroll"><h2>各類個案數與成長 <small>本月 vs 上月</small></h2>
-        <table><thead><tr><th>給付方式</th><th>本月個案</th><th>上月個案</th><th>個案成長</th><th>本月次數</th><th>次數成長</th><th>服務收入</th><th>收入成長</th></tr></thead>
+      <div class="card scroll"><h2>各類個案數與成長 <small>本月 vs ${inProgress?'上月同期':'上月'}</small></h2>
+        <table><thead><tr><th>給付方式</th><th>本月個案</th><th>${inProgress?'上月同期':'上月個案'}</th><th>個案成長</th><th>本月次數</th><th>次數成長</th><th>服務收入</th><th>收入成長</th></tr></thead>
         <tbody>${payRows}</tbody>
         <tfoot><tr><td>合計</td><td>${C.cases.size}</td><td>${P.cases.size}</td><td>${delta(C.cases.size,P.cases.size)}</td><td>${C.visits}</td><td>${delta(C.visits,P.visits)}</td><td>${fmt(C.svc)}</td><td>${delta(C.svc,P.svc)}</td></tr></tfoot></table>
         <div class="hint">個案數為不重複人數（同一人多次訪視只算 1 人）；同一人若有兩種給付方式，會在兩列各算一次，所以各列加總可能大於合計。</div></div>
       <div class="card"><h2>個案流動與產能</h2>
         <table><tbody>
           <tr><td>新個案</td><td><b>${newC.length}</b> 人</td></tr>
-          <tr><td>上月有、本月未訪視</td><td><b>${lost.length}</b> 人</td></tr>
-          <tr><td>個案淨增加</td><td><b>${C.cases.size-P.cases.size>=0?'+':''}${C.cases.size-P.cases.size}</b> 人</td></tr>
+          <tr><td>${inProgress?'上月有、本月尚未訪視':'上月有、本月未訪視'}</td><td><b>${lost.length}</b> 人</td></tr>
+          ${inProgress?'':`<tr><td>個案淨增加</td><td><b>${C.cases.size-PF.cases.size>=0?'+':''}${C.cases.size-PF.cases.size}</b> 人</td></tr>`}
           <tr><td>本月服務護理師</td><td><b>${C.nurses.size}</b> 人</td></tr>
           <tr><td>平均每位護理師個案數</td><td><b>${C.nurses.size?(C.cases.size/C.nurses.size).toFixed(1):0}</b> 人</td></tr>
           <tr><td>一般健保額度使用率</td><td><b>${cap?pct(C.nhi/cap):'—'}</b>（${C.nhi} / ${cap} 人次）</td></tr>
         </tbody></table>
-        ${lost.length?`<div class="hint" style="margin-top:6px">上月有、本月未訪視：${lost.map(esc).join('、')}（可追蹤是否結案、住院或需要回訪）</div>`:''}
+        ${lost.length?`<div class="hint" style="margin-top:6px">${inProgress?'上月有、本月尚未訪視（月份還沒結束，可當作待訪名單）':'上月有、本月未訪視（可追蹤是否結案、住院或需要回訪）'}：${lost.map(esc).join('、')}</div>`:''}
         <div class="hint">一般健保額度＝本月有服務的護理師人數 × 100 人次；使用率越高代表健保產能越飽和，接近 100% 時要考慮增加人力。</div></div>
     </div>`+trend+`<div class="card hint">名詞：服務總收入不含車資；成長率＝（本月 − 上月）÷ 上月；上月為 0 時顯示「新增」。目標成長率可在 index.html 設定區的 GROWTH_TARGET 調整（目前 ${Math.round(CONFIG.GROWTH_TARGET*100)}%）。</div>`;
 }
