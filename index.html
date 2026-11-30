@@ -98,6 +98,7 @@ textarea.out{height:120px;font-family:ui-monospace,monospace;font-size:12px}
   .stackcol>.card{margin-bottom:12px}
 }
 @media(min-width:1024px){
+  .kpis.kpis3{grid-template-columns:repeat(3,1fr)}
   .kpis{grid-template-columns:repeat(5,1fr)}
   .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;align-items:start;margin-bottom:12px}
   #tab-entry{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;align-items:start}
@@ -326,6 +327,7 @@ const CONFIG = {
   NURSES:    ['余易旂','高渝婷','丁怡文','楊珍宜'],
   RATE:      0.95,     // 健保點數 → 健保署支付金額（免部分負擔者以 1.0 計）
   SHARE:     60,       // 平日 08–20 護理師分得 %（車資一律 100% 歸護理師）
+  GROWTH_TARGET: 0.10, // 經營概況：本月目標＝上月實績 ×（1＋10%），可自行調整
   NHI_LIMIT: 100,      // 一般健保：每位護理人員每月 100 人次為合理量（支付標準第五部）
   COPAY:     0.05,     // 居家照護部分負擔 5%，無條件進位（與愛馨價目表一致）
   // 各給付方式護理訪視點數（第一～四類）
@@ -979,8 +981,8 @@ $('rList').onclick=async e=>{
 $('rMonth').onchange=renderRecords; $('rNurse').onchange=renderRecords;
 
 /* ================= 儀表板 ================= */
-let dView='agency';
-const VIEWS=[{id:'nurse',name:'個人'},{id:'agency',name:'居護所'},{id:'items',name:'項目'}];
+let dView='boss';
+const VIEWS=[{id:'boss',name:'經營概況'},{id:'agency',name:'居護所'},{id:'nurse',name:'個人'},{id:'items',name:'項目'}];
 function agg(rows){
   const z=()=>({nhi:0,doc:0,reg:0,self:0,supply:0,ltc:0,fare:0});
   const A={visits:rows.length,b:z(),nurse:z(),agency:z(),onsite:0,pts:0,byNurse:{}};
@@ -995,9 +997,91 @@ function agg(rows){
 function stackBar(b){const t=svcSum(b)||1;
   return `<div class="stack">${SVC.map(k=>`<div style="width:${(b[k.id]||0)/t*100}%;background:${k.c}"></div>`).join('')}</div>
   <div class="legend">${SVC.map(k=>`<span><i class="dot" style="background:${k.c}"></i>${k.name} ${fmt(b[k.id]||0)}</span>`).join('')}</div>`}
+/* ================= 經營概況（給老闆看：月對月成長＋目標） ================= */
+const prevMonth=(m,k=1)=>{const [y,mm]=m.split('-').map(Number);const d=new Date(y,mm-1-k,1);return `${d.getFullYear()}-${pad(d.getMonth()+1)}`};
+function monthStats(rows){
+  const cases=new Set(rows.map(r=>r.caseCode.trim())), byPay={};
+  PAYS.forEach(p=>byPay[p.id]={cases:new Set(),visits:0,svc:0});
+  let svc=0,ns=0,fare=0;
+  rows.forEach(r=>{const c=r.calc,P=byPay[r.pay]||(byPay[r.pay]={cases:new Set(),visits:0,svc:0});
+    P.cases.add(r.caseCode.trim()); P.visits++; P.svc+=svcSum(c.b); svc+=svcSum(c.b); ns+=svcSum(c.nurse); fare+=c.b.fare||0});
+  const nurses=new Set(rows.map(r=>r.nurse));
+  return {rows,cases,byPay,visits:rows.length,svc,ns,as:svc-ns,fare,nurses,
+    nhi:rows.filter(r=>r.pay==='nhi').length};
+}
+function delta(cur,prev,isPct){
+  if(!prev&&!cur) return '<span class="pr">—</span>';
+  if(!prev) return '<span style="color:#2e8b57;font-weight:600">新增</span>';
+  const d=(cur-prev)/prev, up=d>=0;
+  return `<span style="color:${up?'#2e8b57':'#b42318'};font-weight:600">${up?'▲':'▼'} ${Math.abs(Math.round(d*1000)/10)}%</span>`;
+}
+function goalBar(cur,prev){
+  if(!prev) return '<div class="pr">上月無資料，尚無目標</div>';
+  const goal=Math.ceil(prev*(1+CONFIG.GROWTH_TARGET)), r=cur/goal, cls=r>=1?'ok':r>=0.8?'warn':'over';
+  return `<div class="quota ${cls}" style="padding:6px 8px;margin-top:6px"><div style="display:flex;justify-content:space-between;font-size:12px"><span>目標 ${goal.toLocaleString()}（上月＋${Math.round(CONFIG.GROWTH_TARGET*100)}%）</span><b>${Math.round(r*100)}%</b></div><div class="qt"><i style="width:${Math.min(100,r*100)}%"></i></div></div>`;
+}
+async function renderBoss(body){
+  const m=$('dMonth').value, pm=prevMonth(m);
+  let all; try{all=await Store.list('')}catch(err){ if(!adminFail(err,'dash')) body.innerHTML=`<div class="card err">${esc(err.message)}</div>`;return}
+  const byM=k=>all.filter(r=>r.date.startsWith(k));
+  const C=monthStats(byM(m)), P=monthStats(byM(pm));
+  if(!C.visits&&!P.visits){body.innerHTML='<div class="card hint">這個月份和上個月都還沒有紀錄</div>';return}
+  // 新個案：本月出現、且在本月以前從未出現；未續訪：上月有、本月沒有
+  const before=new Set(all.filter(r=>r.date<m+'-01').map(r=>r.caseCode.trim()));
+  const newC=[...C.cases].filter(x=>!before.has(x)), lost=[...P.cases].filter(x=>!C.cases.has(x));
+  const avg=s=>s.visits?s.svc/s.visits:0;
+  const card=(l,cur,prev,f,s,goal)=>`<div class="kpi"><div class="l">${l}</div><div class="v">${f(cur)}</div>
+    <div class="s">上月 ${f(prev)}　${delta(cur,prev)}</div>${goal?goalBar(cur,prev):''}<div class="s" style="margin-top:4px">${s}</div></div>`;
+  const N=x=>Number(x).toLocaleString(), $$=x=>fmt(x);
+  const cap=C.nurses.size*CONFIG.NHI_LIMIT;
+  // 近 6 個月趨勢
+  const months=[...Array(6)].map((_,i)=>prevMonth(m,5-i)), T=months.map(k=>({k,s:monthStats(byM(k))}));
+  const maxCase=Math.max(1,...T.map(t=>t.s.cases.size)), maxSvc=Math.max(1,...T.map(t=>t.s.svc));
+  const payColor={home:'#5b6b8c',acute:'#d98a2b',nhi:'#2f6fb0',c:'#3a9a6a',self:'#c2416b'};
+  const trend=`<div class="card"><h2>近 6 個月趨勢 <small>長條＝不重複個案數（依給付方式堆疊）；數字＝服務總收入</small></h2>
+    <div style="display:flex;gap:10px;align-items:flex-end;height:220px;padding-top:10px">
+    ${T.map(t=>{const tot=t.s.cases.size;return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%">
+      <div style="font-size:11px;color:var(--navy);font-weight:600;margin-bottom:2px">${tot} 人</div>
+      <div style="width:70%;max-width:56px;height:${tot/maxCase*150}px;display:flex;flex-direction:column-reverse;border-radius:6px 6px 0 0;overflow:hidden;background:#eee">
+        ${PAYS.map(p=>{const n=t.s.byPay[p.id]?.cases.size||0;return n?`<div title="${p.name} ${n} 人" style="height:${n/Math.max(tot,1)*100}%;background:${payColor[p.id]}"></div>`:''}).join('')}</div>
+      <div style="font-size:11px;margin-top:4px;${t.k===m?'font-weight:700;color:var(--pink)':''}">${t.k.slice(5)}月</div>
+      <div style="font-size:10px;color:var(--muted)">${t.s.svc?'$'+Math.round(t.s.svc/1000)+'k':'—'}</div></div>`}).join('')}
+    </div><div class="legend" style="margin-top:8px">${PAYS.map(p=>`<span><i class="dot" style="background:${payColor[p.id]}"></i>${p.name}</span>`).join('')}</div></div>`;
+  const payRows=PAYS.map(p=>{const a=C.byPay[p.id],b=P.byPay[p.id];
+    return `<tr><td><i class="dot" style="background:${payColor[p.id]}"></i>${p.name}</td><td>${a.cases.size}</td><td>${b.cases.size}</td><td>${delta(a.cases.size,b.cases.size)}</td><td>${a.visits}</td><td>${delta(a.visits,b.visits)}</td><td>${fmt(a.svc)}</td><td>${delta(a.svc,b.svc)}</td></tr>`}).join('');
+  body.innerHTML=`<div class="card" style="background:#f6f8fc"><b>${m.replace('-',' 年 ')} 月 經營概況</b>　<span class="pr">與 ${pm.replace('-',' 年 ')} 月比較；目標＝上月實績 ×（1＋${Math.round(CONFIG.GROWTH_TARGET*100)}%）</span></div>
+    <div class="kpis kpis3">
+      ${card('服務總收入',C.svc,P.svc,$$,'不含車資、未拆帳',true)}
+      ${card('個案數',C.cases.size,P.cases.size,N,'本月服務過的不重複個案',true)}
+      ${card('訪視次數',C.visits,P.visits,N,'所有給付方式筆數',true)}
+      ${card('新個案',newC.length,0,N,'本月第一次出現在系統的個案',false).replace(/上月 [^　]*　<span[^>]*>[^<]*<\/span>/,'')}
+      ${card('居護所分得',C.as,P.as,$$,'服務總收入 − 護理師分得',false)}
+      ${card('平均每次服務收入',avg(C),avg(P),$$,'服務總收入 ÷ 訪視次數',false)}
+    </div>
+    <div class="grid2">
+      <div class="card scroll"><h2>各類個案數與成長 <small>本月 vs 上月</small></h2>
+        <table><thead><tr><th>給付方式</th><th>本月個案</th><th>上月個案</th><th>個案成長</th><th>本月次數</th><th>次數成長</th><th>服務收入</th><th>收入成長</th></tr></thead>
+        <tbody>${payRows}</tbody>
+        <tfoot><tr><td>合計</td><td>${C.cases.size}</td><td>${P.cases.size}</td><td>${delta(C.cases.size,P.cases.size)}</td><td>${C.visits}</td><td>${delta(C.visits,P.visits)}</td><td>${fmt(C.svc)}</td><td>${delta(C.svc,P.svc)}</td></tr></tfoot></table>
+        <div class="hint">個案數為不重複人數（同一人多次訪視只算 1 人）；同一人若有兩種給付方式，會在兩列各算一次，所以各列加總可能大於合計。</div></div>
+      <div class="card"><h2>個案流動與產能</h2>
+        <table><tbody>
+          <tr><td>新個案</td><td><b>${newC.length}</b> 人</td></tr>
+          <tr><td>上月有、本月未訪視</td><td><b>${lost.length}</b> 人</td></tr>
+          <tr><td>個案淨增加</td><td><b>${C.cases.size-P.cases.size>=0?'+':''}${C.cases.size-P.cases.size}</b> 人</td></tr>
+          <tr><td>本月服務護理師</td><td><b>${C.nurses.size}</b> 人</td></tr>
+          <tr><td>平均每位護理師個案數</td><td><b>${C.nurses.size?(C.cases.size/C.nurses.size).toFixed(1):0}</b> 人</td></tr>
+          <tr><td>一般健保額度使用率</td><td><b>${cap?pct(C.nhi/cap):'—'}</b>（${C.nhi} / ${cap} 人次）</td></tr>
+        </tbody></table>
+        ${lost.length?`<div class="hint" style="margin-top:6px">上月有、本月未訪視：${lost.map(esc).join('、')}（可追蹤是否結案、住院或需要回訪）</div>`:''}
+        <div class="hint">一般健保額度＝本月有服務的護理師人數 × 100 人次；使用率越高代表健保產能越飽和，接近 100% 時要考慮增加人力。</div></div>
+    </div>`+trend+`<div class="card hint">名詞：服務總收入不含車資；成長率＝（本月 − 上月）÷ 上月；上月為 0 時顯示「新增」。目標成長率可在 index.html 設定區的 GROWTH_TARGET 調整（目前 ${Math.round(CONFIG.GROWTH_TARGET*100)}%）。</div>`;
+}
+
 async function renderDash(){
   seg($('dView'),VIEWS,dView,v=>{dView=v;renderDash()});
   const body=$('dBody'); body.innerHTML='<div class="card">讀取中…</div>';
+  if(dView==='boss') return renderBoss(body);
   let rows; try{rows=await Store.list($('dMonth').value)}catch(err){ if(!adminFail(err,'dash')) body.innerHTML=`<div class="card err">${esc(err.message)}</div>`;return}
   if(!rows.length){body.innerHTML='<div class="card hint">這個月份還沒有紀錄</div>';return}
   const A=agg(rows);
